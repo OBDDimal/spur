@@ -347,8 +347,9 @@ bool Instance::createfromFile(const std::string &file_name) {
   std::vector<bool> var_used(nVars + FIRST_VAR, false);
 
   // Analyze each clause and add literals/variables as appropriate.
-  unsigned clauses_added = 0;
-  while ((input_file >> c) && clauses_added < nCls) {
+  long clauses_read = 0;
+  // A '%' marks the end of the formula in SATLIB files, which is followed by a stray "0".
+  while ((input_file >> c) && c != '%' && clauses_read < nCls) {
     input_file.unget();  // extracted a nonspace character to determine if
                          // we have a clause, so put it back
 
@@ -357,6 +358,8 @@ bool Instance::createfromFile(const std::string &file_name) {
       bool skip_clause = false;
       long lit;
       while ((input_file >> lit) && lit != 0) {
+        if (lit > nVars || lit < -nVars)
+          ExitWithError("Invalid CNF file.  A literal exceeds the variable count.", EX_PROTOCOL);
         var_used[abs(lit)] = true;  // Mark the variable as used.
         bool duplicate_literal = false;
         for (auto i : literals) {
@@ -374,9 +377,12 @@ bool Instance::createfromFile(const std::string &file_name) {
         if (!duplicate_literal)
           literals.emplace_back(lit);
       }
+      if (input_file.fail() && !input_file.eof())
+        ExitWithError("Invalid CNF file.  Unable to parse a clause.", EX_PROTOCOL);
+      clauses_read++;
       if (!skip_clause) {
-        assert(!literals.empty());  // May report a fail in an UNSAT file.
-        clauses_added++;
+        if (literals.empty())  // An empty clause makes the formula unsatisfiable.
+          return false;
         statistics_.incorporateClauseData(literals);
         long cl_ofs = addClause(literals);
         if (cl_ofs == CLAUSE_ADDING_ERROR)
@@ -390,9 +396,9 @@ bool Instance::createfromFile(const std::string &file_name) {
     } else if (c == 'c') {
       input_file >> c;
       ParseCnfCommentForSupport(input_file);
-      continue;
+    } else {
+      input_file.ignore(max_ignore, '\n');  // Skip unrecognized lines.
     }
-    input_file.ignore(max_ignore, '\n');
   }
   // END NEW
   input_file.close();

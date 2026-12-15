@@ -20,6 +20,10 @@
 #include "component_cache.h"
 #include "sampler_tools.h"
 
+#include <algorithm>
+
+static const uint64_t MIN_CACHE_SIZE_BYTES = 32 * 1000000ULL;
+
 #ifdef __linux__
 
   #include <sys/sysinfo.h>
@@ -30,6 +34,16 @@
         sysinfo(&info);
 
     return info.freeram *(uint64_t) info.mem_unit;
+  }
+
+#elif defined(__EMSCRIPTEN__)
+
+  #include <cstdint>
+
+  // There is no meaningful "free RAM" inside a WebAssembly sandbox, so assume a fixed
+  // budget.  The "-cs" option overrides the cache size derived from it.
+  uint64_t freeram() {
+    return 512ULL * 1024 * 1024;
   }
 
 #elif __APPLE__ && __MACH__
@@ -82,6 +96,10 @@ void ComponentCache::init(Component &super_comp, bool quiet) {
   if (statistics_.maximum_cache_size_bytes_ == 0) {
     statistics_.maximum_cache_size_bytes_ = max_cache_bound;
   }
+  // The empty hash table and entry list already take about 20 MB, so a smaller cache
+  // would be permanently full.
+  statistics_.maximum_cache_size_bytes_ =
+      std::max(statistics_.maximum_cache_size_bytes_, MIN_CACHE_SIZE_BYTES);
 
   if (!quiet) {
     if (statistics_.maximum_cache_size_bytes_ > free_ram) {
@@ -140,6 +158,8 @@ bool ComponentCache::deleteEntries() {
     if (*it != nullptr && (*it)->isDeletable()) {
       scores.push_back(static_cast<double>((*it)->creation_time()));
     }
+  if (scores.empty())  // Every entry is in use.
+    return true;
   std::sort(scores.begin(), scores.end());
   double cutoff = scores[scores.size() / 2];
 

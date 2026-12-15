@@ -13,11 +13,11 @@ SPUR is a fast uniform SAT assignment sampler.  It was presented at SAT-2018.
 
 # Building and Running the Binary
 
-For user convenience, we have included in the root of this repository a build script, `build.sh`.  Running this script will build SPUR from source.
+Run `make` in the root of this repository to build SPUR from source.  It requires CMake, Make and GMP, including its C++ bindings.
 
 After building the binary files, SPUR can be run by calling from the command line:
 
-`build\Release\spur -s <#Samples> -cnf <FormulaFile>`
+`build/Release/spur -s <#Samples> -cnf <FormulaFile>`
 
 where `<#Samples>` is the number of samples to collect (>=1) and `<FormulaFile>` is a path to Boolean CNF formula in DIMACS file format.
 
@@ -32,7 +32,32 @@ The full set of command line options are:
 * `-v`     	 Verbose and trace mode
 * `-d`     	 Debug mode
 * `-t [s]` 	 Set time bound to s seconds
-* `-cs [n]`	 Set max cache size to n MB
+* `-cs [n]`	 Set max cache size to n MB (at least 32)
+
+# JavaScript / WebAssembly
+
+SPUR can also run entirely client-side.  `make js` builds an ES module into `dist/`; serve all of its files from the same directory.  The first build downloads GMP and compiles it for WebAssembly.
+
+It requires [Emscripten](https://emscripten.org/), CMake, Make, M4 and curl.  `make test` additionally requires Node.js 18 or newer.
+
+In a web page, use `spur-client.mjs`, which solves in a Web Worker:
+
+```js
+import { count, sample } from './spur-client.mjs';
+
+const cnf = 'p cnf 3 2\n1 2 0\n-1 3 0\n';
+(await count(cnf)).count;                    // 4n (a BigInt)
+(await sample(cnf, 5, { seed: 1 })).samples; // five strings such as "101"; character i is variable i+1
+```
+
+Both functions accept these options:
+
+* `seed` Makes results reproducible.
+* `timeoutSeconds` Time limit for the solver.
+* `cacheMB` Cache size from 32 to 4096.  The default is about 510.
+* `signal` An `AbortSignal` that cancels the run.
+
+Solver failures raise `SpurError`.  Under Node.js, or inside a Web Worker of your own, import the same functions from `spur.mjs` (without `signal`).
 
 # Dependencies
 

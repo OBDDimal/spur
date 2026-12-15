@@ -1,6 +1,7 @@
 # Ignore files for the sampler
 .idea/
 build/
+dist/
 cmake-build-debug/
 
 # Prerequisites

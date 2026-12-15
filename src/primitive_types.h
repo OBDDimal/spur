@@ -20,6 +20,9 @@
 #ifndef PRIMITIVE_TYPES_H_
 #define PRIMITIVE_TYPES_H_
 
+#include <cstdint>
+#include <vector>
+
 #define varsSENTINEL  0
 #define clsSENTINEL   NOT_A_CLAUSE
 
