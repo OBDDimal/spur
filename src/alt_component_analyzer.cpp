@@ -199,6 +199,13 @@ bool AltComponentAnalyzer::exploreRemainingCompOf(VariableIndex v) {
 
   if (search_stack_.size() == 1) {
     archetype_.stack_level().includeSolution(2);
+    if (archetype_.stack_level().computesMarginals()) {
+      auto free_var = std::make_shared<Marginals>();
+      free_var->count = 2;
+      free_var->values.emplace_back(1);
+      free_var->true_counts.emplace_back(v, 0);
+      archetype_.stack_level().addPart(std::move(free_var));
+    }
     archetype_.setVar_in_other_comp(v);
     return false;
   }

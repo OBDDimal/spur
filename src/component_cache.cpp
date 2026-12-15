@@ -43,7 +43,7 @@ static const uint64_t MIN_CACHE_SIZE_BYTES = 32 * 1000000ULL;
   // There is no meaningful "free RAM" inside a WebAssembly sandbox, so assume a fixed
   // budget.  The "-cs" option overrides the cache size derived from it.
   uint64_t freeram() {
-    return 512ULL * 1024 * 1024;
+    return 256ULL * 1024 * 1024;
   }
 
 #elif __APPLE__ && __MACH__
@@ -80,6 +80,8 @@ void ComponentCache::init(Component &super_comp, bool quiet) {
   CacheableComponent &packed_super_comp = *new CacheableComponent(super_comp);
   my_time_ = 1;
 
+  marginals_.clear();
+  statistics_.marginals_bytes_ = 0;
   entry_base_.clear();
   entry_base_.reserve(2000000);
   entry_base_.push_back(new CacheableComponent());  // dummy Element

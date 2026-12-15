@@ -29,6 +29,7 @@
 #include "model_sampler.h"
 #include "cached_assignment.h"
 #include "solver_config.h"
+#include "marginals.h"
 
 
 /**
@@ -146,8 +147,29 @@ class StackLevel {
    * Stored information concerning the cached assignment.
    */
   CachedAssignment cached_assn_;
+  /** Solved parts of each branch.  Only used for marginals. */
+  std::vector<MarginalsPtr> parts_[2];
+  /** Counts of each completed branch.  Empty for a branch without models. */
+  BranchCounts branch_counts_[2];
 
  public:
+  static bool computesMarginals() {
+    return config_->compute_marginals_;
+  }
+  /** Records an independent part of the active branch. */
+  void addPart(MarginalsPtr part) {
+    parts_[active_branch_ ? 1 : 0].push_back(std::move(part));
+  }
+  const std::vector<MarginalsPtr> &parts() const {
+    return parts_[active_branch_ ? 1 : 0];
+  }
+  /** Counts of the active branch. */
+  BranchCounts &active_counts() {
+    return branch_counts_[active_branch_ ? 1 : 0];
+  }
+  const BranchCounts &branch_counts(int branch) const {
+    return branch_counts_[branch];
+  }
   bool hasUnprocessedComponents() const {
     assert(unprocessed_components_end_ >= remaining_components_ofs_);
     return unprocessed_components_end_ > remaining_components_ofs_;

@@ -169,6 +169,8 @@ class ComponentCache {
         } else {
           top.includeSolution(entry(act_id).model_count());
         }
+        if (config_.compute_marginals_ && entry(act_id).model_count() > 0)
+          top.addPart(marginals_[act_id]);
         cache_entry_id = act_id;  // Store the cache ID
         statistics_.incorporate_cache_hit(packed_comp);
         return true;
@@ -182,6 +184,10 @@ class ComponentCache {
   // unchecked erase of an entry from entry_base_
   void eraseEntry(CacheEntryID id) {
     statistics_.incorporate_cache_erase(*entry_base_[id]);
+    if (id < marginals_.size() && marginals_[id]) {
+      statistics_.marginals_bytes_ -= marginals_[id]->SizeInBytes();
+      marginals_[id].reset();
+    }
     delete entry_base_[id];
     entry_base_[id] = nullptr;
     free_entry_base_slots_.push_back(id);
@@ -198,6 +204,13 @@ class ComponentCache {
    * @param model_count Number of models for the specified ID.
    */
   inline void storeValueOf(CacheEntryID id, const mpz_class &model_count);
+  /** Attaches per-variable counts to an entry that has a positive model count. */
+  void storeMarginalsOf(CacheEntryID id, MarginalsPtr marginals) {
+    if (id >= marginals_.size())
+      marginals_.resize(id + 1);
+    statistics_.marginals_bytes_ += marginals->SizeInBytes();
+    marginals_[id] = std::move(marginals);
+  }
   /**
    * Purges old entries from the cache to get the cache size to roughly half of its
    * current size.
@@ -217,6 +230,8 @@ class ComponentCache {
   void debug_dump_data();
 
  private:
+  /** Indexed by CacheEntryID. */
+  std::vector<MarginalsPtr> marginals_;
   /**
    * Determine if the cache size merits it being rehashed.
    *

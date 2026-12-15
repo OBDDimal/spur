@@ -69,6 +69,11 @@ class ComponentManager {
     if (config_.perform_component_caching)
       cache_.storeValueOf(component_stack_[stack_comp_id]->id(), value);
   }
+  /** Attaches per-variable counts to the cached component of a stack element. */
+  void cacheMarginalsOf(VariableIndex stack_comp_id, const MarginalsPtr &marginals) {
+    if (config_.perform_component_caching)
+      cache_.storeMarginalsOf(component_stack_[stack_comp_id]->id(), marginals);
+  }
   /**
    * Cache Model Count and Assignment Encoder and Storer
    *

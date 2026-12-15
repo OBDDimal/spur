@@ -1,7 +1,7 @@
 /**
  * The functions of "spur.mjs", run in a Web Worker so that the page stays responsive.
  *
- * Both additionally accept a "signal" option (an AbortSignal) to cancel a run.
+ * All additionally accept a "signal" option (an AbortSignal) to cancel a run.
  */
 import { SpurError } from './spur-error.mjs';
 
@@ -9,6 +9,10 @@ export { SpurError };
 
 export function count(cnf, { signal, ...options } = {}) {
   return call('count', [cnf, options], signal);
+}
+
+export function commonalities(cnf, { signal, ...options } = {}) {
+  return call('commonalities', [cnf, options], signal);
 }
 
 export function sample(cnf, numSamples, { signal, ...options } = {}) {

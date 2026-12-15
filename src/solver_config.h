@@ -60,6 +60,11 @@ struct SolverConfiguration {
    */
   bool perform_random_sampling_ = true;
   /**
+   * Also count, for every variable, the models in which it is true.  Only valid when sampling is
+   * disabled.
+   */
+  bool compute_marginals_ = false;
+  /**
    * Performs sampling of the top of the tree.
    */
   bool perform_top_tree_sampling = false;

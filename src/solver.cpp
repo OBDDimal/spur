@@ -401,6 +401,8 @@ bool Solver::InitializeSolverAndPreprocess(const PartialAssignment &partial_assn
   violated_clause.reserve(num_variables());
 
   comp_manager_.initialize(literals_, literal_pool_, config_.quiet);
+  if (config_.compute_marginals_)
+    scratch_ids_.assign(variables_.size(), 0);
   return notfoundUNSAT;
 }
 
@@ -439,6 +441,16 @@ void Solver::solve(const PartialAssignment &partial_assn) {
   }
 
   ReportSharpSatResults();
+  if (config_.compute_marginals_) {
+    if (config_.samples_output_file.empty()) {
+      PrintMarginals(std::cout);
+    } else {
+      std::ofstream marginals_file(config_.samples_output_file);
+      PrintMarginals(marginals_file);
+      if (!marginals_file)
+        ExitWithError("Cannot write file: " + config_.samples_output_file, EX_IOERR);
+    }
+  }
 }
 
 void Solver::ReportSharpSatResults() {
@@ -454,6 +466,8 @@ SolverExitState Solver::countSAT() {
   SolverNextAction state = SolverNextAction::RESOLVED;
   // Put the initial item on the top of the samples stack
   PushNewSamplesManagerOnStack();
+  if (samples_stack_.empty())  // Counting stores no samples, but still passes a reference on.
+    samples_stack_.emplace_back(0, config_);
   while (true) {
     while (comp_manager_.findNextRemainingComponentOf(stack_.top(), literal_stack_,
                                                       samples_stack_.back())) {
@@ -563,6 +577,10 @@ SolverNextAction Solver::backtrack() {
     else if (stack_.top().anotherCompProcessible())
       return SolverNextAction::PROCESS_COMPONENT;
 
+    // The active branch is complete, and its assignments are still in place.
+    if (config_.compute_marginals_ && !stack_.top().branch_found_unsat())
+      FinishBranchMarginals();
+
     if (!stack_.top().isSecondBranch()) {
       LiteralID aLit = TOS_decLit();
       assert(stack_.get_decision_level() > 0);
@@ -579,8 +597,11 @@ SolverNextAction Solver::backtrack() {
       return SolverNextAction::RESOLVED;
     }
 
-    if (stack_.get_decision_level() <= 0)
+    if (stack_.get_decision_level() <= 0) {
+      if (config_.compute_marginals_ && stack_.top().getTotalModelCount() > 0)
+        root_marginals_ = BuildMarginals();
       break;  // Bottomed out the decision stack so program execution is complete.
+    }
     reactivateTOS();
 
     assert(stack_.size() >= 2);
@@ -592,6 +613,11 @@ SolverNextAction Solver::backtrack() {
     // OTHERWISE:  backtrack further
     // Store the model count AND POTENTIALLY the assignment in cache.
     ProcessCacheStore();
+    if (config_.compute_marginals_ && stack_.top().getTotalModelCount() > 0) {
+      MarginalsPtr marginals = BuildMarginals();
+      stack_.on_deck().addPart(marginals);
+      comp_manager_.cacheMarginalsOf(stack_.top().super_component(), marginals);
+    }
 
     // Process top-tree sampling for max depth.
     // Must be after processing component splits to ensure that an immediately dependent
@@ -618,6 +644,102 @@ SolverNextAction Solver::backtrack() {
   return SolverNextAction::EXIT;
 }
 
+
+void Solver::FinishBranchMarginals() {
+  StackLevel &level = stack_.top();
+  const mpz_class &total = level.getActiveModelCount();
+  if (total == 0)
+    return;
+
+  BranchCounts &branch = level.active_counts();
+  const uint32_t never = 0, always = 1;
+  uint32_t half = never;  // Shared by the free variables, of which there are often many.
+  branch.values.assign({mpz_class(0), total});
+
+  // Spread the counts of the independent parts over the models of the whole branch.
+  mpz_class other_parts;
+  for (const auto &part : level.parts()) {
+    mpz_divexact(other_parts.get_mpz_t(), total.get_mpz_t(), part->count.get_mpz_t());
+    const bool free_variable = part->count == 2 && part->true_counts.size() == 1
+        && part->values[0] == 1;
+    if (free_variable) {
+      if (half == never) {
+        half = branch.values.size();
+        branch.values.push_back(other_parts);
+      }
+      scratch_ids_[part->true_counts[0].first] = half;
+      continue;
+    }
+    const uint32_t offset = branch.values.size();
+    for (const auto &value : part->values)
+      branch.values.push_back(value * other_parts);
+    for (const auto &entry : part->true_counts)
+      scratch_ids_[entry.first] = offset + entry.second;
+  }
+
+  Component &comp = comp_manager_.superComponentOf(level);
+  branch.ids.resize(comp.num_variables());
+  VariableIndex i = 0;
+  for (auto it = comp.varsBegin(); *it != varsSENTINEL; it++, i++) {
+    const LiteralID positive(*it, true);
+    if (isActive(positive))
+      branch.ids[i] = scratch_ids_[*it];
+    else
+      branch.ids[i] = isSatisfied(positive) ? always : never;
+  }
+
+  for (const auto &part : level.parts())
+    for (const auto &entry : part->true_counts)
+      scratch_ids_[entry.first] = 0;
+}
+
+MarginalsPtr Solver::BuildMarginals() {
+  StackLevel &level = stack_.top();
+  auto marginals = std::make_shared<Marginals>();
+  marginals->count = level.getTotalModelCount();
+
+  const BranchCounts &first = level.branch_counts(0), &second = level.branch_counts(1);
+  // Variables with the same pair of branch counts share the sum.
+  Component &comp = comp_manager_.superComponentOf(level);
+  sums_.reset(comp.num_variables());
+  marginals->true_counts.reserve(comp.num_variables());
+  VariableIndex i = 0;
+  for (auto it = comp.varsBegin(); *it != varsSENTINEL; it++, i++) {
+    const uint32_t a = first.ids.empty() ? 0 : first.ids[i];
+    const uint32_t b = second.ids.empty() ? 0 : second.ids[i];
+    if (a == 0 && b == 0)
+      continue;
+    bool added;
+    uint32_t &index = sums_.find((static_cast<uint64_t>(a) << 32) | b, added);
+    if (added) {
+      index = marginals->values.size();
+      mpz_class value;
+      if (a != 0)
+        value = first.values[a];
+      if (b != 0)
+        value += second.values[b];
+      marginals->values.push_back(std::move(value));
+    }
+    marginals->true_counts.emplace_back(*it, index);
+  }
+  marginals->values.shrink_to_fit();
+  marginals->true_counts.shrink_to_fit();
+  return marginals;
+}
+
+void Solver::PrintMarginals(std::ostream &out) const {
+  // Valid even if the parser already found the formula unsatisfiable.
+  std::vector<const mpz_class *> counts(variables_.size(), nullptr);
+  if (root_marginals_)
+    for (const auto &entry : root_marginals_->true_counts)
+      counts[entry.first] = &root_marginals_->values[entry.second];
+
+  out << "#START_MARGINALS\n"
+      << "tot_num_models," << statistics_.final_solution_count().get_str() << "\n";
+  for (VariableIndex v = FIRST_VAR; v < counts.size(); v++)
+    out << v << "," << (counts[v] ? counts[v]->get_str() : "0") << "\n";
+  out << "#END_MARGINALS" << std::endl;
+}
 
 void Solver::ProcessCacheStore() {
   if (stack_.size() == 1 || stack_.top().getTotalModelCount() == 0
@@ -1328,6 +1450,8 @@ Solver::Solver(int argc, char *argv[]) : final_samples_(0, config_) {
       config_.perform_random_sampling_ = false;
       if (config_.num_samples_ > 0 || !config_.samples_output_file.empty())
         ExitInvalidParam("Invalid parameters for counting and sampling");
+    } else if (strcmp(argv[i], "-marginals") == 0) {
+      config_.compute_marginals_ = true;
     } else if (strcmp(argv[i], "-t") == 0) {
       if (argc <= i + 1)
         ExitInvalidParam("Time bound missing");
@@ -1359,6 +1483,12 @@ Solver::Solver(int argc, char *argv[]) : final_samples_(0, config_) {
     } else {
       ExitInvalidParam(static_cast<std::string>("Unknown parameter found \"") + argv[i] + "\"");
     }
+  }
+
+  if (config_.compute_marginals_) {  // Marginals are computed by the model counter.
+    if (config_.num_samples_ > 0)
+      ExitInvalidParam("Marginals cannot be combined with sampling");
+    config_.perform_random_sampling_ = false;
   }
 
   // Perform additional cross-checking of input parameters

@@ -48,6 +48,8 @@ class DataAndStatistics {
   //double time_elapsed_ = 0.0;
   time_t start_time_;
   uint64_t maximum_cache_size_bytes_ = 0;
+  /** Memory held by the per-variable counts of cached components. */
+  uint64_t marginals_bytes_ = 0;
 
   SolverExitState exit_state_ = SolverExitState::NO_STATE;
   // different variable counts
@@ -246,7 +248,7 @@ class DataAndStatistics {
    * @return Sum of the infrastructure bytes and the sized of the cached components.
    */
   uint64_t cache_bytes_memory_usage() const {
-    return cache_infrastructure_bytes_memory_usage_
+    return marginals_bytes_ + cache_infrastructure_bytes_memory_usage_
            + sum_bytes_cached_components_;
   }
 

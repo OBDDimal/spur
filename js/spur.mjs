@@ -10,7 +10,7 @@ import { SpurError } from './spur-error.mjs';
 export { SpurError };
 
 const CNF_PATH = '/formula.cnf';
-const SAMPLES_PATH = '/samples.txt';
+const OUTPUT_PATH = '/output.txt';
 const EXIT_TIMEOUT = 128;
 const INT32_MAX = 0x7fffffff;
 
@@ -29,6 +29,43 @@ export async function count(cnf, options = {}) {
 }
 
 /**
+ * Counts, for every variable, the satisfying assignments in which it is true.  In feature model
+ * terms: the cardinality and commonality of every feature, from a single run of the solver.
+ *
+ * @param {string | Uint8Array} cnf Formula in DIMACS format.
+ * @param {{seed?: number, timeoutSeconds?: number, cacheMB?: number}} [options]
+ * @returns {Promise<{count: bigint, cardinalities: bigint[], commonalities: number[]}>}
+ *     Index i belongs to variable i+1.  A commonality is the cardinality divided by the count,
+ *     and NaN if the formula is unsatisfiable.
+ */
+export async function commonalities(cnf, options = {}) {
+  // Through a file: collecting this much text from "print" takes many times its size in memory.
+  const args = ['-marginals', '-q', '-out', OUTPUT_PATH, ...commonArgs(options)];
+  const { core } = await run(cnf, args);
+  const lines = readOutput(core).split('\n');
+  const start = lines.indexOf('#START_MARGINALS');
+  const end = lines.indexOf('#END_MARGINALS');
+  if (start < 0 || end < 0) throw new SpurError('Unable to parse the output of SPUR.');
+
+  const [total, ...rows] = lines.slice(start + 1, end).map((line) => BigInt(line.split(',')[1]));
+  const totalDigits = total.toString().length;
+  return {
+    count: total,
+    cardinalities: rows,
+    commonalities: rows.map((n) => ratio(n, total, totalDigits)),
+  };
+}
+
+/** Divides two BigInts of any size, where 0 <= part <= total. */
+function ratio(part, total, totalDigits) {
+  if (total === 0n) return NaN;
+  if (part === 0n) return 0;
+  // Scale so that the integer quotient keeps at least 20 digits, however small the ratio.
+  const digits = totalDigits - part.toString().length + 20;
+  return Number(`${(part * 10n ** BigInt(digits)) / total}e-${digits}`);
+}
+
+/**
  * Draws satisfying assignments uniformly at random, with replacement.
  *
  * @param {string | Uint8Array} cnf Formula in DIMACS format.
@@ -43,10 +80,9 @@ export async function count(cnf, options = {}) {
  */
 export async function sample(cnf, numSamples, options = {}) {
   checkInteger('numSamples', numSamples, 1, INT32_MAX);
-  const args = ['-s', String(numSamples), '-q', '-out', SAMPLES_PATH, ...commonArgs(options)];
+  const args = ['-s', String(numSamples), '-q', '-out', OUTPUT_PATH, ...commonArgs(options)];
   const { core } = await run(cnf, args);
-  const output = core.FS.readFile(SAMPLES_PATH, { encoding: 'utf8' });
-  const { total, cubes } = parseSamples(output);
+  const { total, cubes } = parseSamples(readOutput(core));
   return { count: total, samples: expand(cubes, randomSource(options.seed)), cubes };
 }
 
@@ -96,6 +132,10 @@ async function run(cnf, args) {
     throw new SpurError(message || `SPUR exited with code ${exitCode}.`, exitCode);
   }
   return { core, stdout };
+}
+
+function readOutput(core) {
+  return core.FS.readFile(OUTPUT_PATH, { encoding: 'utf8' });
 }
 
 function parseSamples(output) {

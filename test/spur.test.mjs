@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { count, sample, SpurError } from '../dist/spur.mjs';
+import { commonalities, count, sample, SpurError } from '../dist/spur.mjs';
 
 const dimacs = (numVars, clauses) =>
   `p cnf ${numVars} ${clauses.length}\n${clauses.map((c) => `${c.join(' ')} 0`).join('\n')}\n`;
@@ -102,4 +102,57 @@ test('invalid input is reported', async () => {
     await assert.rejects(count(cnf), SpurError, JSON.stringify(cnf));
   }
   await assert.rejects(sample('p cnf 1 0\n', 0), RangeError);
+});
+
+function expectedCardinalities(numVars, clauses) {
+  const all = models(numVars, clauses);
+  return Array.from({ length: numVars }, (_, i) => BigInt(all.filter((m) => m[i] === '1').length));
+}
+
+test('cardinalities agree with exhaustive search', async () => {
+  for (let seed = 1; seed <= 150; seed++) {
+    // Few clauses give free variables and independent parts, many give propagation and conflicts.
+    const numVars = 6 + (seed % 9);
+    const clauses = randomFormula(seed, numVars, 1 + (seed % (4 * numVars)))
+      .map((clause, i) => clause.slice(0, i % 7 === 0 ? 1 + (seed % 2) : 2 + ((i + seed) % 2)));
+    const result = await commonalities(dimacs(numVars, clauses));
+    const expected = expectedCardinalities(numVars, clauses);
+    assert.equal(result.count, BigInt(models(numVars, clauses).length), `formula ${seed}`);
+    assert.deepEqual(result.cardinalities, expected, `formula ${seed}`);
+  }
+});
+
+test('cardinalities agree with one conditional count per variable', async () => {
+  const numVars = 40;
+  const clauses = randomFormula(21, numVars, 90);
+  const result = await commonalities(dimacs(numVars, clauses), { cacheMB: 32 });
+  assert.equal(result.count, (await count(dimacs(numVars, clauses))).count);
+  for (let v = 1; v <= numVars; v++) {
+    const forced = await count(dimacs(numVars, [...clauses, [v]]));
+    assert.equal(result.cardinalities[v - 1], forced.count, `variable ${v}`);
+  }
+});
+
+test('commonalities of a small feature model', async () => {
+  // 1 is the root, 2 is mandatory, 3 is optional, 4 and 5 are alternatives below 3, 6 is dead.
+  const clauses = [[1], [-2, 1], [-1, 2], [-3, 1], [-4, 3], [-5, 3], [-3, 4, 5], [-4, -5], [-6]];
+  const result = await commonalities(dimacs(6, clauses));
+  assert.equal(result.count, 3n);
+  assert.deepEqual(result.cardinalities, [3n, 3n, 2n, 1n, 1n, 0n]);
+  assert.deepEqual(result.commonalities, [1, 1, 2 / 3, 1 / 3, 1 / 3, 0]);
+});
+
+test('cardinalities beyond 64 bits and without models', async () => {
+  const clauses = Array.from({ length: 40 }, (_, i) => [3 * i + 1, 3 * i + 2, 3 * i + 3]);
+  const big = await commonalities(dimacs(120, clauses));
+  assert.equal(big.count, 7n ** 40n);
+  assert.deepEqual(big.cardinalities, Array(120).fill(4n * 7n ** 39n));
+  assert.equal(big.commonalities[0], 4 / 7);
+
+  for (const cnf of ['p cnf 2 2\n1 0\n-1 0\n', 'p cnf 2 2\n1 2 0\n0\n']) {
+    const none = await commonalities(cnf);
+    assert.equal(none.count, 0n);
+    assert.deepEqual(none.cardinalities, [0n, 0n]);
+    assert.deepEqual(none.commonalities, [NaN, NaN]);
+  }
 });

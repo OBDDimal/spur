@@ -638,6 +638,18 @@ class Solver: public Instance {
   bool InitializeSolverAndPreprocess(const PartialAssignment &partial_assn);
 
   void applyPartialAssignment(const PartialAssignment &partial_assn);
+  /** Adds the just completed branch on top of the stack to its variables' counts. */
+  void FinishBranchMarginals();
+  /** Collects the counts of the component on top of the stack, once both branches are done. */
+  MarginalsPtr BuildMarginals();
+  /** Writes the model count and the count for every variable of the formula. */
+  void PrintMarginals(std::ostream &out) const;
+  /** Result of "-marginals".  Empty if the formula is unsatisfiable. */
+  MarginalsPtr root_marginals_;
+  /** Working memory of FinishBranchMarginals, indexed by variable and otherwise zero. */
+  std::vector<uint32_t> scratch_ids_;
+  /** Working memory of BuildMarginals. */
+  SumIndex sums_;
   /**
    * sharpSAT Results Reporter
    *
